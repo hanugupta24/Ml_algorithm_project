@@ -46,9 +46,6 @@ Visit **http://127.0.0.1:8000/** — that's it! No Redis or Celery needed for de
 ```bash
 # Copy env file
 cp .env.example .env
-
-# Start all services
-docker compose up --build
 ```
 
 This starts Django, Celery worker, Redis, and PostgreSQL.
