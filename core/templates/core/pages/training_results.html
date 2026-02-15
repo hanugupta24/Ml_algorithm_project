@@ -1,0 +1,511 @@
+{% extends "core/base.html" %}
+{% load ml_extras %}
+{% block title %}Training Results - ML Platform{% endblock %}
+
+{% block content %}
+<a href="{% url 'core:dataset_detail' dataset.id %}" class="back-link">
+  <i class="bi bi-arrow-left"></i> Back to {{ dataset.name }}
+</a>
+
+<!-- Header -->
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4">
+  <div>
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-graph-up-arrow me-2 text-primary"></i>Training Results
+    </h2>
+    <p class="text-muted mb-0">
+      <strong>{{ training.algorithm_display }}</strong> on {{ dataset.name }}
+      &middot; Target: <code>{{ training.target_column }}</code>
+      {% if training.tuned %}
+        &middot; <span class="badge bg-info">Tuned</span>
+      {% endif %}
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    {% if training.model_file %}
+      <a href="{{ training.model_file.url }}" class="btn btn-outline-custom">
+        <i class="bi bi-download me-2"></i>Download Model
+      </a>
+    {% endif %}
+    <a href="{% url 'core:training_config' dataset.id %}" class="btn btn-primary-custom">
+      <i class="bi bi-arrow-counterclockwise me-2"></i>Train Another
+    </a>
+  </div>
+</div>
+
+<!-- Primary Metric Hero -->
+{% if training.primary_metric %}
+<div class="metric-hero mb-4">
+  <div class="metric-value">{{ training.primary_metric.value }}</div>
+  <div class="metric-label">{{ training.primary_metric.name }}</div>
+  <div class="mt-2 small" style="opacity: 0.7;">
+    {{ training.algorithm_display }} &middot; {{ training.duration }} training time
+  </div>
+</div>
+{% endif %}
+
+<!-- Metrics Cards -->
+{% if primary_metrics %}
+<div class="row g-3 mb-4">
+  {% for key, val in primary_metrics.items %}
+  <div class="col-6 col-md-4 col-lg">
+    <div class="metric-card">
+      <div class="metric-value">{{ val|format_metric }}</div>
+      <div class="metric-label">{{ key|replace_underscores|title }}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- Auto-Select Comparison -->
+{% if is_auto and auto_comparison %}
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3">
+      <i class="bi bi-stars me-2 text-warning"></i>Auto-Select: Algorithm Comparison
+    </h5>
+    <p class="text-muted small mb-3">
+      The platform benchmarked {{ auto_comparison|length }} algorithms using cross-validation and automatically selected <strong>{{ training.algorithm_display }}</strong> as the best performer.
+    </p>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0">
+        <thead>
+          <tr>
+            <th>Algorithm</th>
+            <th>CV Score (Mean)</th>
+            <th>Std Dev</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for algo_name, algo_result in auto_comparison.items %}
+          <tr class="{% if algo_name == auto_winner %}table-success{% endif %}">
+            <td class="fw-semibold">
+              {{ algo_name }}
+              {% if algo_name == auto_winner %}
+                <span class="badge bg-success ms-1"><i class="bi bi-trophy-fill me-1"></i>Winner</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if algo_result.mean_score != None %}
+                <div class="d-flex align-items-center gap-2">
+                  <div class="progress-custom flex-grow-1" style="height:6px; max-width: 120px;">
+                    <div class="progress-bar" style="width:{{ algo_result.mean_score|as_percentage_width }};"></div>
+                  </div>
+                  <span class="fw-bold">{{ algo_result.mean_score|format_metric }}</span>
+                </div>
+              {% else %}
+                <span class="text-danger small">Failed</span>
+              {% endif %}
+            </td>
+            <td class="text-muted">
+              {% if algo_result.std_score != None %}
+                &plusmn; {{ algo_result.std_score|format_metric }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+            <td>
+              {% if algo_name == auto_winner %}
+                <span class="badge bg-success">Selected</span>
+              {% elif algo_result.error %}
+                <span class="badge bg-danger">Error</span>
+              {% else %}
+                <span class="badge bg-secondary">Tested</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Cross-Validation -->
+{% if cv_scores %}
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-shuffle me-2"></i>Cross-Validation Scores</h5>
+    <div class="row align-items-center">
+      <div class="col-md-4 text-center mb-3 mb-md-0">
+        <div style="font-size:2rem;font-weight:800;color:var(--primary);">
+          {{ metrics.cv_mean|format_metric }}
+        </div>
+        <div class="text-muted small fw-semibold">&plusmn; {{ metrics.cv_std|format_metric }}</div>
+        <div class="text-muted small">Mean &plusmn; Std</div>
+      </div>
+      <div class="col-md-8">
+        <canvas id="cvChart" height="100"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Charts Row -->
+<div class="row g-4 mb-4">
+  <!-- Confusion Matrix (HTML) -->
+  {% if confusion_matrix %}
+  <div class="col-lg-6">
+    <div class="chart-container">
+      <h6><i class="bi bi-grid-3x3 me-2"></i>Confusion Matrix</h6>
+      <div class="table-responsive">
+        <table class="table table-sm confusion-matrix text-center mb-0">
+          <thead>
+            <tr>
+              <th class="border-0"></th>
+              {% for label in class_labels %}
+                <th class="text-muted small border-0">Pred: {{ label }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in confusion_matrix %}
+            <tr>
+              <th class="text-muted small">Actual: {{ class_labels|get_item:forloop.counter0|default:forloop.counter0 }}</th>
+              {% for val in row %}
+                <td style="background: rgba(79,70,229,{{ val|divide:1|multiply:0 }});
+                  {% if forloop.parentloop.counter0 == forloop.counter0 %}
+                    background: rgba(16,185,129,0.15); color: #047857; font-weight: 700;
+                  {% else %}
+                    {% if val > 0 %}background: rgba(239,68,68,0.1); color: #b91c1c;{% endif %}
+                  {% endif %}
+                ">
+                  {{ val }}
+                </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Predictions Scatter (Regression) -->
+  {% if dataset.problem_type == "regression" and predictions_sample %}
+  <div class="col-lg-6">
+    <div class="chart-container">
+      <h6><i class="bi bi-scatter me-2"></i>Predicted vs Actual</h6>
+      <canvas id="scatterChart" height="300"></canvas>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Classification Report -->
+{% if classification_report %}
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-clipboard-data me-2"></i>Per-Class Performance</h5>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0">
+        <thead>
+          <tr>
+            <th>Class</th>
+            <th>Precision</th>
+            <th>Recall</th>
+            <th>F1-Score</th>
+            <th>Support</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for cls, report in classification_report.items %}
+          <tr>
+            <td class="fw-semibold">{{ cls }}</td>
+            <td>
+              <div class="d-flex align-items-center gap-2">
+                <div class="progress-custom flex-grow-1" style="height:6px;">
+                  <div class="progress-bar" style="width:{{ report.precision|as_percentage_width }};"></div>
+                </div>
+                <span class="small fw-bold">{{ report.precision|format_metric }}</span>
+              </div>
+            </td>
+            <td>
+              <div class="d-flex align-items-center gap-2">
+                <div class="progress-custom flex-grow-1" style="height:6px;">
+                  <div class="progress-bar" style="width:{{ report.recall|as_percentage_width }};"></div>
+                </div>
+                <span class="small fw-bold">{{ report.recall|format_metric }}</span>
+              </div>
+            </td>
+            <td>
+              <div class="d-flex align-items-center gap-2">
+                <div class="progress-custom flex-grow-1" style="height:6px;">
+                  <div class="progress-bar" style="width:{{ report|get_item:"f1-score"|as_percentage_width }};"></div>
+                </div>
+                <span class="small fw-bold">{{ report|get_item:"f1-score"|format_metric }}</span>
+              </div>
+            </td>
+            <td class="text-muted">{{ report.support|default:"-" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Matplotlib Plots (hidden by default; toggle to show) -->
+<div x-data="{ show_plots: false, show_exact: false }" class="mb-4">
+  <div class="d-flex align-items-center gap-2 mb-3">
+    <button @click="show_plots = !show_plots" class="btn btn-outline-secondary btn-sm">
+      <i class="bi" :class="show_plots ? 'bi-eye-slash' : 'bi-eye'"></i>
+      <span x-text="show_plots ? 'Hide Plots' : 'Show Plots'"></span>
+    </button>
+    <button @click="show_exact = !show_exact" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-file-earmark-code me-1"></i>
+      <span x-text="show_exact ? 'Hide Exact Metrics' : 'Show Exact Metrics'"></span>
+    </button>
+  </div>
+
+  <div x-show="show_plots" x-transition>
+    {% if plots %}
+    <div class="row g-4 mb-4">
+      {% for name, url in plots.items %}
+      <div class="col-lg-6">
+        <div class="chart-container">
+          <h6><i class="bi bi-image me-2"></i>{{ name|replace_underscores|title }}</h6>
+          <img src="/media/{{ url }}" class="plot-image" alt="{{ name|replace_underscores|title }}" loading="lazy">
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+      <div class="text-muted small">No plots available.</div>
+    {% endif %}
+  </div>
+
+  <div x-show="show_exact" x-transition class="mt-3">
+    <div class="card-custom">
+      <div class="card-body">
+        <h6 class="fw-bold">Exact Metrics (raw JSON)</h6>
+        <pre style="max-height: 350px; overflow:auto; background:#0f172a; color:#e6eef8; padding:1rem; border-radius:8px;">{{ metrics|to_json }}</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Best Hyperparameters -->
+{% if best_params %}
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-gear me-2"></i>Best Hyperparameters</h5>
+    <div class="row g-2">
+      {% for param, val in best_params.items %}
+      <div class="col-auto">
+        <div class="info-item">
+          <div class="info-label">{{ param|replace_underscores }}</div>
+          <div class="info-value">{{ val }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Training Details -->
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-info-circle me-2"></i>Training Details</h5>
+    <div class="info-grid">
+      <div class="info-item">
+        <div class="info-label">Algorithm</div>
+        <div class="info-value">{{ training.algorithm_display }}</div>
+      </div>
+      <div class="info-item">
+        <div class="info-label">Target Column</div>
+        <div class="info-value"><code>{{ training.target_column }}</code></div>
+      </div>
+      <div class="info-item">
+        <div class="info-label">Duration</div>
+        <div class="info-value">{{ training.duration }}</div>
+      </div>
+      <div class="info-item">
+        <div class="info-label">Problem Type</div>
+        <div class="info-value"><span class="tag">{{ dataset.get_problem_type_display }}</span></div>
+      </div>
+      {% if params.n_train_samples %}
+      <div class="info-item">
+        <div class="info-label">Train Samples</div>
+        <div class="info-value">{{ params.n_train_samples }}</div>
+      </div>
+      {% endif %}
+      {% if params.n_test_samples %}
+      <div class="info-item">
+        <div class="info-label">Test Samples</div>
+        <div class="info-value">{{ params.n_test_samples }}</div>
+      </div>
+      {% endif %}
+      {% if params.n_features %}
+      <div class="info-item">
+        <div class="info-label">Features Used</div>
+        <div class="info-value">{{ params.n_features }}</div>
+      </div>
+      {% endif %}
+      <div class="info-item">
+        <div class="info-label">Test Split</div>
+        <div class="info-value">{{ training.test_size|percentage:0 }}</div>
+      </div>
+      <div class="info-item">
+        <div class="info-label">Tuning</div>
+        <div class="info-value">{{ training.tuned|yesno:"Enabled,Disabled" }}</div>
+      </div>
+      {% if params.scaling_applied %}
+      <div class="info-item">
+        <div class="info-label">Feature Scaling</div>
+        <div class="info-value">StandardScaler</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Actions -->
+<div class="d-flex gap-2 mb-4">
+  <a href="{% url 'core:training_config' dataset.id %}" class="btn btn-primary-custom">
+    <i class="bi bi-arrow-counterclockwise me-2"></i>Train Another Model
+  </a>
+  {% if training.model_file %}
+    <a href="{{ training.model_file.url }}" class="btn btn-outline-custom">
+      <i class="bi bi-download me-2"></i>Download Model (.pkl)
+    </a>
+  {% endif %}
+  <a href="{% url 'core:dataset_detail' dataset.id %}" class="btn btn-outline-secondary">
+    <i class="bi bi-arrow-left me-2"></i>Back to Dataset
+  </a>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const chartColors = {
+    primary: '#4f46e5',
+    primaryLight: '#818cf8',
+    secondary: '#7c3aed',
+    success: '#10b981',
+    gradient: function(ctx, c1, c2) {
+      const g = ctx.createLinearGradient(0, 0, 0, 300);
+      g.addColorStop(0, c1);
+      g.addColorStop(1, c2);
+      return g;
+    }
+  };
+
+  // Cross-Validation Chart
+  {% if cv_scores %}
+  (function() {
+    const scores = {{ cv_scores|to_json }};
+    const labels = scores.map((_, i) => `Fold ${i + 1}`);
+
+    const ctx = document.getElementById('cvChart').getContext('2d');
+    new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{
+          label: 'Score',
+          data: scores,
+          backgroundColor: 'rgba(79,70,229,0.2)',
+          borderColor: chartColors.primary,
+          borderWidth: 2,
+          borderRadius: 6,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `Score: ${ctx.parsed.y.toFixed(4)}`
+            }
+          }
+        },
+        scales: {
+          y: {
+            grid: { color: 'rgba(0,0,0,0.05)' },
+            ticks: { font: { size: 11 } }
+          },
+          x: {
+            grid: { display: false },
+            ticks: { font: { size: 11, weight: 'bold' } }
+          }
+        }
+      }
+    });
+  })();
+  {% endif %}
+
+  // Predicted vs Actual Scatter (Regression)
+  {% if dataset.problem_type == "regression" and predictions_sample %}
+  (function() {
+    const sample = {{ predictions_sample|to_json }};
+    if (sample && sample.actual && sample.predicted) {
+      const data = sample.actual.map((a, i) => ({ x: a, y: sample.predicted[i] }));
+      const allVals = [...sample.actual, ...sample.predicted];
+      const minVal = Math.min(...allVals);
+      const maxVal = Math.max(...allVals);
+
+      const ctx = document.getElementById('scatterChart').getContext('2d');
+      new Chart(ctx, {
+        type: 'scatter',
+        data: {
+          datasets: [
+            {
+              label: 'Predictions',
+              data: data,
+              backgroundColor: 'rgba(79,70,229,0.5)',
+              borderColor: 'rgba(79,70,229,0.8)',
+              borderWidth: 1,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+            },
+            {
+              label: 'Perfect Line',
+              data: [{ x: minVal, y: minVal }, { x: maxVal, y: maxVal }],
+              type: 'line',
+              borderColor: 'rgba(239,68,68,0.6)',
+              borderDash: [5, 5],
+              borderWidth: 2,
+              pointRadius: 0,
+              fill: false,
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            tooltip: {
+              callbacks: {
+                label: (ctx) => `Actual: ${ctx.parsed.x.toFixed(2)}, Predicted: ${ctx.parsed.y.toFixed(2)}`
+              }
+            }
+          },
+          scales: {
+            x: {
+              title: { display: true, text: 'Actual Values', font: { weight: 'bold' } },
+              grid: { color: 'rgba(0,0,0,0.05)' }
+            },
+            y: {
+              title: { display: true, text: 'Predicted Values', font: { weight: 'bold' } },
+              grid: { color: 'rgba(0,0,0,0.05)' }
+            }
+          }
+        }
+      });
+    }
+  })();
+  {% endif %}
+});
+</script>
+{% endblock %}

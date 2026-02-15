@@ -1,0 +1,24 @@
+<div class="text-center fade-in">
+  <div class="mb-3">
+    <div style="width:64px;height:64px;border-radius:50%;background:rgba(239,68,68,0.1);display:inline-flex;align-items:center;justify-content:center;">
+      <i class="bi bi-x-circle-fill text-danger" style="font-size:2rem;"></i>
+    </div>
+  </div>
+
+  <h4 class="fw-bold text-danger mb-2">Training Failed</h4>
+
+  {% if training.error_message %}
+    <div class="alert alert-danger text-start mt-3 mb-3" style="max-height: 200px; overflow-y: auto;">
+      <small><pre class="mb-0" style="white-space: pre-wrap; font-size: 0.8rem;">{{ training.error_message }}</pre></small>
+    </div>
+  {% endif %}
+
+  <div class="d-flex gap-2 justify-content-center">
+    <a href="{% url 'core:training_config' training.dataset.id %}" class="btn btn-primary-custom">
+      <i class="bi bi-arrow-counterclockwise me-2"></i>Try Again
+    </a>
+    <a href="{% url 'core:dataset_detail' training.dataset.id %}" class="btn btn-outline-custom">
+      <i class="bi bi-arrow-left me-2"></i>Back to Dataset
+    </a>
+  </div>
+</div>

@@ -1,0 +1,20 @@
+{% load ml_extras %}
+
+<div class="alert alert-success d-flex align-items-center fade-in" role="alert">
+  <div class="me-3">
+    <i class="bi bi-check-circle-fill" style="font-size: 1.5rem;"></i>
+  </div>
+  <div>
+    <strong>Dataset "{{ dataset.name }}" uploaded successfully!</strong>
+    <p class="mb-0 mt-1 small">Background analysis has started. You'll be able to train models once analysis is complete.</p>
+  </div>
+</div>
+
+<div class="d-flex gap-2 mt-3">
+  <a href="{% url 'core:dataset_detail' dataset.id %}" class="btn btn-primary-custom">
+    <i class="bi bi-eye me-1"></i>View Dataset
+  </a>
+  <a href="{% url 'core:dataset_list' %}" class="btn btn-outline-custom">
+    <i class="bi bi-grid me-1"></i>Dashboard
+  </a>
+</div>

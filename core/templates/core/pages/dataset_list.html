@@ -1,0 +1,109 @@
+{% extends "core/base.html" %}
+{% block title %}Dashboard - ML Platform{% endblock %}
+{% block nav_dashboard %}active{% endblock %}
+
+{% block content %}
+<!-- Hero -->
+<div class="hero-section">
+  <div class="row align-items-center">
+    <div class="col-md-8">
+      <h1><i class="bi bi-robot me-2"></i>Machine Learning Platform</h1>
+      <p class="mb-0">Upload datasets, train models, and analyze results — all in one place.</p>
+    </div>
+    <div class="col-md-4 text-md-end mt-3 mt-md-0">
+      <a href="{% url 'core:dataset_upload' %}" class="btn btn-light btn-lg fw-bold px-4">
+        <i class="bi bi-cloud-arrow-up me-2"></i>Upload Dataset
+      </a>
+    </div>
+  </div>
+</div>
+
+<!-- Stats -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-lg-3">
+    <div class="stat-card stat-primary">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <div class="stat-value">{{ total_datasets }}</div>
+          <div class="stat-label">Datasets</div>
+        </div>
+        <div class="stat-icon" style="background: rgba(79,70,229,0.1); color: var(--primary);">
+          <i class="bi bi-database"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="stat-card stat-success">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <div class="stat-value">{{ ready_datasets }}</div>
+          <div class="stat-label">Ready</div>
+        </div>
+        <div class="stat-icon" style="background: rgba(16,185,129,0.1); color: var(--success);">
+          <i class="bi bi-check-circle"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="stat-card stat-info">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <div class="stat-value">{{ total_trainings }}</div>
+          <div class="stat-label">Trainings</div>
+        </div>
+        <div class="stat-icon" style="background: rgba(59,130,246,0.1); color: var(--info);">
+          <i class="bi bi-cpu"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="stat-card stat-warning">
+      <div class="d-flex justify-content-between align-items-center">
+        <div>
+          <div class="stat-value">{{ completed_trainings }}</div>
+          <div class="stat-label">Completed</div>
+        </div>
+        <div class="stat-icon" style="background: rgba(245,158,11,0.1); color: var(--warning);">
+          <i class="bi bi-trophy"></i>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Dataset Table Section -->
+<div class="section-header">
+  <h2><i class="bi bi-table me-2"></i>Your Datasets</h2>
+  <div x-data="{ open: false }" class="position-relative">
+    <button @click="open = !open" class="btn btn-sm btn-outline-custom">
+      <i class="bi bi-funnel me-1"></i>Filter
+    </button>
+    <div x-show="open" x-transition @click.outside="open = false"
+         class="position-absolute end-0 mt-2 p-3 bg-white rounded-3 shadow-lg border" style="z-index: 10; min-width: 200px;">
+      <form hx-get="{% url 'core:dataset_list' %}" hx-target="#dataset-table" hx-trigger="change" hx-push-url="false">
+        <label class="form-label">Problem Type</label>
+        <select name="problem_type" class="form-select form-select-sm mb-2">
+          <option value="">All</option>
+          <option value="classification">Classification</option>
+          <option value="regression">Regression</option>
+        </select>
+        <label class="form-label">Status</label>
+        <select name="status" class="form-select form-select-sm">
+          <option value="">All</option>
+          <option value="ready">Ready</option>
+          <option value="analyzing">Analyzing</option>
+          <option value="pending">Pending</option>
+          <option value="failed">Failed</option>
+        </select>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="dataset-table">
+  {% include "core/partials/dataset_table.html" %}
+</div>
+{% endblock %}

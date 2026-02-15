@@ -1,0 +1,36 @@
+{% if dataset.status == "analyzing" %}
+<div class="alert alert-warning d-flex align-items-center fade-in" role="alert">
+  <div class="spinner-border spinner-border-sm text-warning me-3" role="status"></div>
+  <div>
+    <strong>Analyzing dataset...</strong>
+    <p class="mb-0 small text-muted">Detecting column types, computing statistics, and identifying problem type. This page will update automatically.</p>
+  </div>
+</div>
+{% elif dataset.status == "pending" %}
+<div class="alert alert-secondary d-flex align-items-center" role="alert">
+  <div class="spinner-border spinner-border-sm text-secondary me-3" role="status"></div>
+  <div>
+    <strong>Queued for analysis...</strong>
+    <p class="mb-0 small text-muted">Your dataset is in the queue. Analysis will begin shortly.</p>
+  </div>
+</div>
+{% elif dataset.status == "ready" %}
+<div class="alert alert-success d-flex align-items-center" role="alert"
+     hx-swap-oob="true" id="status-area">
+  <i class="bi bi-check-circle-fill me-3" style="font-size: 1.2rem;"></i>
+  <div>
+    <strong>Analysis complete!</strong>
+    <p class="mb-0 small">
+      <a href="" onclick="location.reload(); return false;" class="fw-semibold">Refresh the page</a> to see results and start training.
+    </p>
+  </div>
+</div>
+{% elif dataset.status == "failed" %}
+<div class="alert alert-danger d-flex align-items-center" role="alert">
+  <i class="bi bi-exclamation-triangle-fill me-3" style="font-size: 1.2rem;"></i>
+  <div>
+    <strong>Analysis failed.</strong>
+    <p class="mb-0 small">{{ dataset.error_message }}</p>
+  </div>
+</div>
+{% endif %}

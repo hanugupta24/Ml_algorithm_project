@@ -1,0 +1,562 @@
+import io
+import os
+import pickle
+import traceback
+import json
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+from celery import shared_task
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.utils import timezone
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor, GradientBoostingClassifier, GradientBoostingRegressor
+from sklearn.feature_selection import SelectKBest, mutual_info_classif, mutual_info_regression
+from sklearn.linear_model import LogisticRegression, LinearRegression, Ridge, Lasso
+from sklearn.metrics import (
+    accuracy_score, precision_score, recall_score, f1_score,
+    confusion_matrix, classification_report, mean_squared_error,
+    mean_absolute_error, r2_score, explained_variance_score, roc_auc_score, roc_curve
+)
+from sklearn.model_selection import RandomizedSearchCV, cross_val_score, train_test_split
+from sklearn.naive_bayes import GaussianNB
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.svm import SVC, SVR
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+
+from .models import Dataset, ModelTraining
+
+
+def _read_datafile(path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".xlsx", ".xls"):
+        return pd.read_excel(path)
+    return pd.read_csv(path)
+
+
+def _get_model(algorithm, problem_type):
+    if algorithm == "XGBoost":
+        try:
+            from xgboost import XGBClassifier, XGBRegressor
+            return XGBRegressor(n_estimators=100, verbosity=0, random_state=42) if problem_type == "regression" else XGBClassifier(n_estimators=100, use_label_encoder=False, eval_metric="logloss", verbosity=0, random_state=42)
+        except Exception:
+            algorithm = "GradientBoosting"
+
+    if problem_type == "regression":
+        mapping = {
+            "RandomForest": RandomForestRegressor(n_estimators=100, random_state=42),
+            "GradientBoosting": GradientBoostingRegressor(n_estimators=100, random_state=42),
+            "LinearRegression": LinearRegression(),
+            "Ridge": Ridge(),
+            "Lasso": Lasso(),
+            "SVR": SVR(),
+            "KNN": KNeighborsRegressor(),
+            "DecisionTree": DecisionTreeRegressor(random_state=42),
+        }
+    else:
+        mapping = {
+            "RandomForest": RandomForestClassifier(n_estimators=100, random_state=42),
+            "GradientBoosting": GradientBoostingClassifier(n_estimators=100, random_state=42),
+            "LogisticRegression": LogisticRegression(max_iter=1000),
+            "SVM": SVC(probability=True),
+            "KNN": KNeighborsClassifier(),
+            "DecisionTree": DecisionTreeClassifier(random_state=42),
+            "NaiveBayes": GaussianNB(),
+        }
+    return mapping.get(algorithm, mapping.get("RandomForest"))
+
+
+def _get_param_grid(algorithm, problem_type):
+    \"\"\"Return a small param grid for tuning.\"\"\"
+    grids = {
+        "RandomForest": {"n_estimators": [50, 100, 200], "max_depth": [None, 5, 10]},
+        "GradientBoosting": {"n_estimators": [50, 100], "max_depth": [3, 5], "learning_rate": [0.01, 0.1]},
+        "LogisticRegression": {"C": [0.01, 0.1, 1, 10]},
+        "KNN": {"n_neighbors": [3, 5, 7]},
+        "XGBoost": {"n_estimators": [50, 100], "max_depth": [3, 5], "learning_rate": [0.01, 0.1]},
+    }
+    return grids.get(algorithm, {})
+
+
+NEEDS_SCALING = {"LogisticRegression", "SVM", "SVR", "KNN", "Ridge", "Lasso", "LinearRegression"}
+AUTO_CANDIDATES_CLF = ["RandomForest", "GradientBoosting", "LogisticRegression", "KNN", "DecisionTree"]
+AUTO_CANDIDATES_REG = ["RandomForest", "GradientBoosting", "Ridge", "KNN", "DecisionTree"]
+
+
+def _auto_select_best(X_train, y_train, problem_type):
+    scoring = "accuracy" if problem_type != "regression" else "r2"
+    candidates = AUTO_CANDIDATES_CLF if problem_type != "regression" else AUTO_CANDIDATES_REG
+    cv_folds = min(3, max(2, len(X_train) // 10))
+    results = {}
+    best_algo = None
+    best_score = -float("inf")
+    for algo in candidates:
+        try:
+            model = _get_model(algo, problem_type)
+            if algo in NEEDS_SCALING:
+                scaler = StandardScaler()
+                Xs = pd.DataFrame(scaler.fit_transform(X_train), columns=X_train.columns, index=X_train.index)
+            else:
+                Xs = X_train
+            scores = cross_val_score(model, Xs, y_train, cv=cv_folds, scoring=scoring, n_jobs=1)
+            mean_score = float(scores.mean())
+            results[algo] = {"mean_score": round(mean_score, 4), "std_score": round(float(scores.std()), 4), "scores": [round(float(s), 4) for s in scores]}
+            if mean_score > best_score:
+                best_score = mean_score
+                best_algo = algo
+        except Exception:
+            results[algo] = {"mean_score": None, "error": True}
+    if best_algo is None:
+        best_algo = "RandomForest"
+    return best_algo, results
+
+
+def _auto_select_best_with_sample(X_train, y_train, problem_type, sample_size=None):
+    if sample_size and isinstance(sample_size, int) and 0 < sample_size < len(X_train):
+        rs = np.random.RandomState(42)
+        idx = rs.choice(len(X_train), sample_size, replace=False)
+        Xs = X_train.iloc[idx]
+        ys = pd.Series(y_train).iloc[idx]
+    else:
+        Xs = X_train
+        ys = y_train
+    return _auto_select_best(Xs, ys, problem_type)
+
+
+def _sanitize_params(params_obj):
+    from django.core.serializers.json import DjangoJSONEncoder
+    def _clean(o):
+        if o is None:
+            return None
+        if isinstance(o, (str, bool, int)):
+            return o
+        if isinstance(o, float):
+            if not np.isfinite(o):
+                return None
+            return float(o)
+        if isinstance(o, (np.integer, np.int64, np.int32)):
+            return int(o)
+        if isinstance(o, (np.floating, np.float64, np.float32)):
+            if not np.isfinite(o):
+                return None
+            return float(o)
+        if isinstance(o, dict):
+            return {str(k): _clean(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [_clean(x) for x in o]
+        return str(o)
+    if not params_obj:
+        return None
+    cleaned = _clean(params_obj)
+    json.dumps(cleaned, cls=DjangoJSONEncoder, allow_nan=False)
+    return cleaned
+
+
+def _compute_metrics(y_true, y_pred, model, X_test, problem_type, class_labels=None):
+    metrics = {}
+    if problem_type == "regression":
+        metrics["r2"] = round(float(r2_score(y_true, y_pred)), 4)
+        metrics["rmse"] = round(float(np.sqrt(mean_squared_error(y_true, y_pred))), 4)
+        metrics["mae"] = round(float(mean_absolute_error(y_true, y_pred)), 4)
+        metrics["explained_variance"] = round(float(explained_variance_score(y_true, y_pred)), 4)
+        nonzero = y_true != 0
+        if nonzero.any():
+            mape = float(np.mean(np.abs((y_true[nonzero] - y_pred[nonzero]) / y_true[nonzero])))
+            metrics["mape"] = round(mape, 4)
+    else:
+        metrics["accuracy"] = round(float(accuracy_score(y_true, y_pred)), 4)
+        avg = "binary" if len(set(y_true)) == 2 else "weighted"
+        metrics["precision"] = round(float(precision_score(y_true, y_pred, average=avg, zero_division=0)), 4)
+        metrics["recall"] = round(float(recall_score(y_true, y_pred, average=avg, zero_division=0)), 4)
+        metrics["f1_score"] = round(float(f1_score(y_true, y_pred, average=avg, zero_division=0)), 4)
+        try:
+            if hasattr(model, "predict_proba"):
+                proba = model.predict_proba(X_test)
+                if len(set(y_true)) == 2:
+                    metrics["roc_auc"] = round(float(roc_auc_score(y_true, proba[:, 1])), 4)
+                else:
+                    metrics["roc_auc"] = round(float(roc_auc_score(y_true, proba, multi_class="ovr", average="weighted")), 4)
+        except Exception:
+            pass
+        cm = confusion_matrix(y_true, y_pred)
+        metrics["confusion_matrix"] = cm.tolist()
+        metrics["class_labels"] = [str(c) for c in (class_labels or sorted(set(y_true)))]
+        try:
+            report = classification_report(y_true, y_pred, output_dict=True, zero_division=0)
+            metrics["classification_report"] = {k: {m: round(float(v), 4) for m, v in vals.items()} for k, vals in report.items() if isinstance(vals, dict)}
+        except Exception:
+            pass
+    if hasattr(model, "feature_importances_"):
+        importances = model.feature_importances_
+        feature_names = list(X_test.columns) if hasattr(X_test, "columns") else [f"f{i}" for i in range(len(importances))]
+        fi = sorted(zip(feature_names, importances), key=lambda x: x[1], reverse=True)
+        metrics["feature_importance"] = {name: round(float(imp), 4) for name, imp in fi}
+    elif hasattr(model, "coef_"):
+        coefs = model.coef_
+        if coefs.ndim > 1:
+            coefs = np.mean(np.abs(coefs), axis=0)
+        else:
+            coefs = np.abs(coefs)
+        feature_names = list(X_test.columns) if hasattr(X_test, "columns") else [f"f{i}" for i in range(len(coefs))]
+        fi = sorted(zip(feature_names, coefs), key=lambda x: x[1], reverse=True)
+        metrics["feature_importance"] = {name: round(float(imp), 4) for name, imp in fi}
+    sample_size = min(200, len(y_true))
+    idx = np.random.RandomState(42).choice(len(y_true), sample_size, replace=False)
+    y_true_arr = np.array(y_true)
+    y_pred_arr = np.array(y_pred)
+    metrics["predictions_sample"] = {
+        "actual": [round(float(v), 4) if isinstance(v, (float, np.floating)) else int(v) for v in y_true_arr[idx]],
+        "predicted": [round(float(v), 4) if isinstance(v, (float, np.floating)) else int(v) for v in y_pred_arr[idx]],
+    }
+    return metrics
+
+
+def _generate_plots(model, X_test, y_test, y_pred, problem_type, training_id, class_labels, feature_names):
+    plots = {}
+    plt.style.use("seaborn-v0_8-whitegrid")
+    try:
+        if hasattr(model, "feature_importances_"):
+            importances = model.feature_importances_
+            names = feature_names[:20]
+            imp = importances[:20] if len(importances) > 20 else importances
+            sorted_idx = np.argsort(imp)
+            fig, ax = plt.subplots(figsize=(10, max(4, len(names) * 0.4)))
+            colors = plt.cm.viridis(np.linspace(0.3, 0.9, len(sorted_idx)))
+            ax.barh(range(len(sorted_idx)), imp[sorted_idx], color=colors)
+            ax.set_yticks(range(len(sorted_idx)))
+            ax.set_yticklabels([names[i] for i in sorted_idx])
+            ax.set_xlabel("Importance")
+            ax.set_title("Feature Importance (Top 20)")
+            fig.tight_layout()
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+            plt.close(fig)
+            buf.seek(0)
+            path = f"plots/feature_importance_{training_id}.png"
+            default_storage.save(path, ContentFile(buf.read()))
+            plots["feature_importance"] = default_storage.url(path)
+    except Exception:
+        pass
+    try:
+        if problem_type != "regression":
+            cm = confusion_matrix(y_test, y_pred)
+            labels = class_labels or sorted(set(y_test))
+            fig, ax = plt.subplots(figsize=(max(6, len(labels) * 1.2), max(5, len(labels))))
+            sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", ax=ax, xticklabels=labels, yticklabels=labels)
+            ax.set_xlabel("Predicted")
+            ax.set_ylabel("Actual")
+            ax.set_title("Confusion Matrix")
+            fig.tight_layout()
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+            plt.close(fig)
+            buf.seek(0)
+            path = f"plots/confusion_matrix_{training_id}.png"
+            default_storage.save(path, ContentFile(buf.read()))
+            plots["confusion_matrix"] = default_storage.url(path)
+    except Exception:
+        pass
+    try:
+        if problem_type == "regression":
+            fig, ax = plt.subplots(figsize=(8, 6))
+            ax.scatter(y_test, y_pred, alpha=0.5, c="#4f46e5", edgecolors="white", linewidth=0.5, s=40)
+            min_val = min(min(y_test), min(y_pred))
+            max_val = max(max(y_test), max(y_pred))
+            ax.plot([min_val, max_val], [min_val, max_val], "r--")
+            ax.set_xlabel("Actual Values")
+            ax.set_ylabel("Predicted Values")
+            ax.set_title("Predicted vs Actual")
+            fig.tight_layout()
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+            plt.close(fig)
+            buf.seek(0)
+            path = f"plots/predicted_vs_actual_{training_id}.png"
+            default_storage.save(path, ContentFile(buf.read()))
+            plots["predicted_vs_actual"] = default_storage.url(path)
+    except Exception:
+        pass
+    try:
+        if problem_type == "regression":
+            residuals = np.array(y_test) - np.array(y_pred)
+            fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+            axes[0].scatter(y_pred, residuals, alpha=0.5, c="#7c3aed", edgecolors="white", linewidth=0.5, s=40)
+            axes[0].axhline(y=0, color="red", linestyle="--")
+            axes[1].hist(residuals, bins=30, color="#4f46e5", alpha=0.7, edgecolor="white")
+            fig.tight_layout()
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+            plt.close(fig)
+            buf.seek(0)
+            path = f"plots/residuals_{training_id}.png"
+            default_storage.save(path, ContentFile(buf.read()))
+            plots["residuals"] = default_storage.url(path)
+    except Exception:
+        pass
+    return plots
+
+
+@shared_task
+def analyze_dataset(dataset_id):
+    ds = Dataset.objects.get(pk=dataset_id)
+    ds.status = "analyzing"
+    ds.save()
+    try:
+        path = ds.file.path
+        df = _read_datafile(path)
+        ds.file_size = os.path.getsize(path)
+        ds.rows_count = len(df)
+        ds.columns_count = len(df.columns)
+        ds.column_info = {col: str(dtype) for col, dtype in df.dtypes.items()}
+        missing = df.isnull().sum()
+        ds.missing_values = {col: int(cnt) for col, cnt in missing.items() if cnt > 0}
+        try:
+            desc = df.describe(include="all")
+            stats = {}
+            for col in desc.columns:
+                col_stats = {}
+                for stat in desc.index:
+                    val = desc.loc[stat, col]
+                    if pd.notna(val):
+                        try:
+                            col_stats[stat] = round(float(val), 4)
+                        except Exception:
+                            col_stats[stat] = str(val)
+                stats[col] = col_stats
+            ds.summary_stats = stats
+        except Exception:
+            pass
+        preview = df.head(10)
+        ds.preview_data = {"columns": list(preview.columns), "rows": preview.fillna("").astype(str).values.tolist()}
+        last_col = df.columns[-1]
+        target = df[last_col]
+        try:
+            coerced = pd.to_numeric(target, errors="coerce")
+            numeric_fraction = coerced.notna().sum() / max(len(coerced), 1)
+        except Exception:
+            numeric_fraction = 0.0
+        if target.dtype == "object" or target.dtype.name == "category" or target.dtype == "bool":
+            if numeric_fraction >= 0.9 and target.nunique() > max(20, len(target) * 0.1):
+                ds.problem_type = "regression"
+            else:
+                ds.problem_type = "classification"
+        elif target.nunique() <= 2:
+            ds.problem_type = "classification"
+        elif numeric_fraction >= 0.9 and (target.nunique() / max(len(target), 1)) > 0.2:
+            ds.problem_type = "regression"
+        elif target.nunique() <= 20 and (target.nunique() / max(len(target), 1)) < 0.1:
+            ds.problem_type = "classification"
+        else:
+            ds.problem_type = "regression"
+        ds.target_column = last_col
+        ds.status = "ready"
+        ds.error_message = ""
+        ds.save()
+    except Exception as e:
+        ds.status = "failed"
+        ds.error_message = f"{type(e).__name__}: {str(e)}"
+        ds.save()
+
+
+@shared_task
+def train_model(training_id):
+    training = ModelTraining.objects.get(pk=training_id)
+    training.status = "preprocessing"
+    training.started_at = timezone.now()
+    training.save()
+    try:
+        ds = training.dataset
+        df = _read_datafile(ds.file.path)
+        if df.shape[1] < 2:
+            raise ValueError("Dataset must have at least 2 columns.")
+        target_col = training.target_column or ds.target_column or df.columns[-1]
+        if target_col not in df.columns:
+            target_col = df.columns[-1]
+        y = df[target_col].copy()
+        X = df.drop(columns=[target_col]).copy()
+        problem_type = ds.problem_type
+        if problem_type == "other":
+            if y.dtype == "object" or y.dtype.name == "category" or y.nunique() <= 20:
+                problem_type = "classification"
+            else:
+                problem_type = "regression"
+        numeric_cols = X.select_dtypes(include=["number"]).columns.tolist()
+        categorical_cols = X.select_dtypes(include=["object", "category", "bool"]).columns.tolist()
+        for col in numeric_cols:
+            if X[col].isnull().any():
+                X[col] = X[col].fillna(X[col].median())
+        for col in categorical_cols:
+            if X[col].isnull().any():
+                mode = X[col].mode()
+                X[col] = X[col].fillna(mode[0] if len(mode) > 0 else "missing")
+        if y.isnull().any():
+            mask = y.notna()
+            X = X.loc[mask]
+            y = y.loc[mask]
+        label_encoders = {}
+        for col in categorical_cols:
+            le = LabelEncoder()
+            X[col] = le.fit_transform(X[col].astype(str))
+            label_encoders[col] = le
+        target_le = None
+        class_labels = None
+        if problem_type == "classification":
+            if y.dtype == "object" or y.dtype.name == "category":
+                target_le = LabelEncoder()
+                y = pd.Series(target_le.fit_transform(y.astype(str)), index=y.index)
+                class_labels = list(target_le.classes_)
+            else:
+                class_labels = [str(c) for c in sorted(y.unique())]
+        select_k = None
+        if training.params and isinstance(training.params, dict):
+            select_k = training.params.get("select_k")
+        feature_names = list(X.columns)
+        if select_k and isinstance(select_k, int) and 0 < select_k < X.shape[1]:
+            try:
+                score_func = mutual_info_regression if problem_type == "regression" else mutual_info_classif
+                selector = SelectKBest(score_func=score_func, k=select_k)
+                selector.fit(X, y)
+                selected_mask = selector.get_support()
+                feature_names = [f for f, s in zip(feature_names, selected_mask) if s]
+                X = X[feature_names]
+                training.selected_features = feature_names
+                training.save()
+            except Exception:
+                pass
+        test_size = training.test_size or 0.2
+        stratify = y if problem_type == "classification" and y.nunique() > 1 and y.value_counts().min() >= 2 else None
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size, random_state=42, stratify=stratify)
+        algo = training.algorithm or "RandomForest"
+        auto_comparison = None
+        if algo == "Auto":
+            training.status = "training"
+            training.save()
+            sample_size = None
+            try:
+                sample_size = int(training.params.get("auto_sample")) if training.params and "auto_sample" in training.params else None
+            except Exception:
+                sample_size = None
+            best_algo, auto_comparison = _auto_select_best_with_sample(X_train, y_train, problem_type, sample_size=sample_size)
+            algo = best_algo
+            training.algorithm = algo
+            training.params = training.params or {}
+            training.params["auto_select"] = True
+            training.params["auto_comparison"] = auto_comparison
+            training.params["auto_winner"] = algo
+            try:
+                training.params = _sanitize_params(training.params)
+            except Exception:
+                training.params = None
+            training.save()
+        scaler = None
+        if algo in NEEDS_SCALING:
+            scaler = StandardScaler()
+            X_train_scaled = pd.DataFrame(scaler.fit_transform(X_train), columns=X_train.columns, index=X_train.index)
+            X_test_scaled = pd.DataFrame(scaler.transform(X_test), columns=X_test.columns, index=X_test.index)
+        else:
+            X_train_scaled = X_train
+            X_test_scaled = X_test
+        start_time = training.started_at or timezone.now()
+        max_seconds = None
+        try:
+            max_seconds = int(training.params.get("max_runtime_seconds")) if training.params and "max_runtime_seconds" in training.params else None
+        except Exception:
+            max_seconds = None
+        def _check_abort(stage_desc=""):
+            training.refresh_from_db()
+            if training.params and isinstance(training.params, dict) and training.params.get("cancel_requested"):
+                training.status = "failed"
+                training.error_message = f"Cancelled by user during {stage_desc}" if stage_desc else "Cancelled by user"
+                training.completed_at = timezone.now()
+                training.save()
+                return True
+            if max_seconds is not None:
+                elapsed = (timezone.now() - start_time).total_seconds()
+                if elapsed > max_seconds:
+                    training.status = "failed"
+                    training.error_message = f"Timeout after {max_seconds} seconds during {stage_desc}"
+                    training.completed_at = timezone.now()
+                    training.save()
+                    return True
+            return False
+        training.status = "training"
+        training.save()
+        if _check_abort("start"):
+            return
+        model = _get_model(algo, problem_type)
+        best_params = None
+        if training.tuned:
+            param_grid = _get_param_grid(algo, problem_type)
+            if param_grid:
+                try:
+                    n_iter = min(8, max(1, sum(len(v) for v in param_grid.values())))
+                    cv_folds = min(3, max(2, len(X_train) // 10))
+                    search = RandomizedSearchCV(model, param_grid, n_iter=n_iter, cv=cv_folds, random_state=42, n_jobs=1, scoring="r2" if problem_type == "regression" else "accuracy")
+                    if _check_abort("hyperparameter tuning"):
+                        return
+                    search.fit(X_train_scaled, y_train)
+                    model = search.best_estimator_
+                    best_params = search.best_params_
+                except Exception:
+                    if _check_abort("tuning fallback"):
+                        return
+                    model.fit(X_train_scaled, y_train)
+            else:
+                if _check_abort("training"):
+                    return
+                model.fit(X_train_scaled, y_train)
+        else:
+            if _check_abort("training"):
+                return
+            model.fit(X_train_scaled, y_train)
+        training.status = "evaluating"
+        training.save()
+        y_pred = model.predict(X_test_scaled)
+        metrics = _compute_metrics(y_test, y_pred, model, X_test_scaled, problem_type, class_labels)
+        try:
+            cv_folds = min(5, max(2, len(X_train) // 10))
+            scoring = "r2" if problem_type == "regression" else "accuracy"
+            if _check_abort("cross validation"):
+                cv_scores = []
+            else:
+                cv_scores = cross_val_score(model, X_train_scaled, y_train, cv=cv_folds, scoring=scoring)
+            metrics["cv_scores"] = [round(float(s), 4) for s in cv_scores]
+            metrics["cv_mean"] = round(float(cv_scores.mean()), 4) if len(cv_scores) else None
+            metrics["cv_std"] = round(float(np.std(cv_scores)), 4) if len(cv_scores) else None
+        except Exception:
+            pass
+        if best_params:
+            metrics["best_params"] = {k: str(v) for k, v in best_params.items()}
+        plots = _generate_plots(model, X_test_scaled, y_test, y_pred, problem_type, training.id, class_labels, feature_names)
+        model_data = {"model": model, "scaler": scaler, "label_encoders": label_encoders, "target_encoder": target_le, "feature_names": feature_names, "target_column": target_col, "problem_type": problem_type}
+        buf = io.BytesIO()
+        pickle.dump(model_data, buf)
+        buf.seek(0)
+        training.model_file.save(f"model_{training.id}.pkl", ContentFile(buf.read()))
+        training.metrics = metrics
+        training.plots = plots
+        training.selected_features = feature_names
+        training.params = training.params or {}
+        if best_params:
+            training.params["best_params"] = best_params
+        training.params["problem_type"] = problem_type
+        training.params["test_size"] = test_size
+        training.params["n_train_samples"] = len(X_train)
+        training.params["n_test_samples"] = len(X_test)
+        training.params["n_features"] = len(feature_names)
+        training.params["scaling_applied"] = algo in NEEDS_SCALING
+        training.status = "completed"
+        training.completed_at = timezone.now()
+        training.error_message = ""
+        training.save()
+    except Exception as e:
+        training.status = "failed"
+        training.error_message = "{}: {}\n{}".format(type(e).__name__, str(e), traceback.format_exc())
+        training.completed_at = timezone.now()
+        training.save()
+

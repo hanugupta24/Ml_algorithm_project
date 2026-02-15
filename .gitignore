@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+env/
+venv/
+.env
+media/
+*.sqlite3
+node_modules/
+.DS_Store
+logs/
+*.log
+/.pytest_cache
+/*.py[cod]
+celerybeat-schedule
+

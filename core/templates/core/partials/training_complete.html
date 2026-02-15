@@ -1,0 +1,36 @@
+{% load ml_extras %}
+
+<div class="text-center fade-in">
+  <div class="mb-3">
+    <div style="width:64px;height:64px;border-radius:50%;background:rgba(16,185,129,0.1);display:inline-flex;align-items:center;justify-content:center;">
+      <i class="bi bi-check-circle-fill text-success" style="font-size:2rem;"></i>
+    </div>
+  </div>
+
+  <h4 class="fw-bold text-success mb-2">Training Complete!</h4>
+
+  {% if training.primary_metric %}
+    <div class="mb-3">
+      <span class="fw-bold" style="font-size: 2rem; background: var(--bg-gradient); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">
+        {{ training.primary_metric.value }}
+      </span>
+      <br>
+      <span class="text-muted">{{ training.primary_metric.name }}</span>
+    </div>
+  {% endif %}
+
+  <div class="progress-custom mb-3">
+    <div class="progress-bar" style="width: 100%;"></div>
+  </div>
+
+  <div class="d-flex gap-2 justify-content-center">
+    <a href="{% url 'core:training_results' training.id %}" class="btn btn-primary-custom">
+      <i class="bi bi-graph-up me-2"></i>View Full Results
+    </a>
+    {% if training.model_file %}
+      <a href="{{ training.model_file.url }}" class="btn btn-outline-custom">
+        <i class="bi bi-download me-2"></i>Download Model
+      </a>
+    {% endif %}
+  </div>
+</div>

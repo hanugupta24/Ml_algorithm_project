@@ -1,0 +1,90 @@
+{% extends "core/base.html" %}
+{% block title %}Upload Dataset - ML Platform{% endblock %}
+{% block nav_upload %}active{% endblock %}
+
+{% block content %}
+<a href="{% url 'core:dataset_list' %}" class="back-link">
+  <i class="bi bi-arrow-left"></i> Back to Dashboard
+</a>
+
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="card-custom">
+      <div class="card-body p-4">
+        <div class="text-center mb-4">
+          <div style="width:64px;height:64px;border-radius:16px;background:rgba(79,70,229,0.1);display:inline-flex;align-items:center;justify-content:center;margin-bottom:1rem;">
+            <i class="bi bi-cloud-arrow-up" style="font-size:1.8rem;color:var(--primary);"></i>
+          </div>
+          <h2 class="fw-bold mb-1">Upload Dataset</h2>
+          <p class="text-muted">Upload a CSV or Excel file to begin analysis and model training.</p>
+        </div>
+
+        <form method="post"
+              enctype="multipart/form-data"
+              hx-post="{% url 'core:dataset_upload' %}"
+              hx-encoding="multipart/form-data"
+              hx-target="#upload-status"
+              hx-indicator="#upload-spinner"
+              x-data="{ fileName: '', dragging: false, submitting: false }"
+              @submit="submitting = true">
+          {% csrf_token %}
+
+          <div class="mb-3">
+            <label for="id_name" class="form-label">Dataset Name</label>
+            {{ form.name }}
+            {% if form.name.errors %}
+              <div class="text-danger small mt-1">{{ form.name.errors.0 }}</div>
+            {% endif %}
+          </div>
+
+          <div class="mb-3">
+            <label for="id_description" class="form-label">Description <span class="text-muted fw-normal">(optional)</span></label>
+            {{ form.description }}
+          </div>
+
+          <div class="mb-4">
+            <label class="form-label">Data File</label>
+            <div class="upload-zone position-relative"
+                 :class="{ 'dragover': dragging }"
+                 @dragover.prevent="dragging = true"
+                 @dragleave.prevent="dragging = false"
+                 @drop.prevent="dragging = false; $refs.fileInput.files = $event.dataTransfer.files; fileName = $event.dataTransfer.files[0]?.name || '';">
+              <div class="upload-icon"><i class="bi bi-file-earmark-arrow-up"></i></div>
+              <h5 class="fw-bold mb-1" x-show="!fileName">Drag &amp; drop your file here</h5>
+              <h5 class="fw-bold mb-1 text-success" x-show="fileName" x-cloak>
+                <i class="bi bi-check-circle me-1"></i><span x-text="fileName"></span>
+              </h5>
+              <p class="text-muted mb-2">or click to browse</p>
+              <span class="badge bg-light text-dark border">CSV</span>
+              <span class="badge bg-light text-dark border">XLSX</span>
+              <span class="badge bg-light text-dark border">XLS</span>
+              <input type="file" name="file" id="id_file" x-ref="fileInput"
+                     accept=".csv,.xlsx,.xls"
+                     class="position-absolute opacity-0"
+                     style="top:0;left:0;width:100%;height:100%;cursor:pointer;z-index:2;"
+                     @change="fileName = $event.target.files[0]?.name || ''">
+            </div>
+            {% if form.file.errors %}
+              <div class="text-danger small mt-1">{{ form.file.errors.0 }}</div>
+            {% endif %}
+          </div>
+
+          <button type="submit" class="btn btn-primary-custom btn-lg w-100" :disabled="submitting">
+            <span x-show="submitting" x-cloak>
+              <span class="spinner-border spinner-border-sm me-2"></span>Uploading &amp; Analyzing...
+            </span>
+            <span x-show="!submitting">
+              <span id="upload-spinner" class="htmx-indicator">
+                <span class="spinner-border spinner-border-sm me-2"></span>
+              </span>
+              <i class="bi bi-upload me-2"></i>Upload &amp; Analyze
+            </span>
+          </button>
+        </form>
+
+        <div id="upload-status" class="mt-3"></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

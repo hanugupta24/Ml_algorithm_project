@@ -1,0 +1,64 @@
+{% load ml_extras %}
+
+{% if datasets %}
+<div class="table-custom fade-in">
+  <table class="table table-hover mb-0">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Status</th>
+        <th>Rows</th>
+        <th>Columns</th>
+        <th>Type</th>
+        <th>Uploaded</th>
+        <th class="text-end">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in datasets %}
+      <tr>
+        <td>
+          <a href="{% url 'core:dataset_detail' d.id %}" class="fw-semibold text-decoration-none">
+            <i class="bi bi-file-earmark-spreadsheet me-1 text-muted"></i>{{ d.name }}
+          </a>
+        </td>
+        <td>
+          <span class="badge badge-custom bg-{{ d.status_color }}">
+            <i class="bi {{ d.status_icon }} me-1"></i>{{ d.get_status_display }}
+          </span>
+        </td>
+        <td>{{ d.rows_count|default:"-" }}</td>
+        <td>{{ d.columns_count|default:"-" }}</td>
+        <td>
+          {% if d.problem_type != "other" %}
+            <span class="tag">{{ d.get_problem_type_display }}</span>
+          {% else %}
+            <span class="text-muted">-</span>
+          {% endif %}
+        </td>
+        <td class="text-muted">{{ d.uploaded_at|timesince }} ago</td>
+        <td class="text-end">
+          <a href="{% url 'core:dataset_detail' d.id %}" class="btn btn-sm btn-outline-primary me-1" title="View Details">
+            <i class="bi bi-eye"></i>
+          </a>
+          {% if d.status == "ready" %}
+          <a href="{% url 'core:training_config' d.id %}" class="btn btn-sm btn-primary-custom" title="Train Model">
+            <i class="bi bi-play-fill me-1"></i>Train
+          </a>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="empty-state fade-in">
+  <div class="empty-icon"><i class="bi bi-database-slash"></i></div>
+  <h4>No datasets yet</h4>
+  <p>Upload your first dataset to get started with machine learning.</p>
+  <a href="{% url 'core:dataset_upload' %}" class="btn btn-primary-custom">
+    <i class="bi bi-cloud-arrow-up me-2"></i>Upload Dataset
+  </a>
+</div>
+{% endif %}

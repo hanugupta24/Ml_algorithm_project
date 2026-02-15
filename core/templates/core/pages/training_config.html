@@ -1,0 +1,114 @@
+{% extends "core/base.html" %}
+{% block title %}Configure Training - {{ dataset.name }} - ML Platform{% endblock %}
+
+{% block content %}
+<a href="{% url 'core:dataset_detail' dataset.id %}" class="back-link">
+  <i class="bi bi-arrow-left"></i> Back to {{ dataset.name }}
+</a>
+
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <!-- Dataset Info -->
+    <div class="card-custom mb-4">
+      <div class="card-body d-flex align-items-center gap-3">
+        <div style="width:48px;height:48px;border-radius:12px;background:rgba(79,70,229,0.1);display:flex;align-items:center;justify-content:center;">
+          <i class="bi bi-file-earmark-spreadsheet" style="font-size:1.3rem;color:var(--primary);"></i>
+        </div>
+        <div>
+          <h5 class="fw-bold mb-0">{{ dataset.name }}</h5>
+          <span class="text-muted small">
+            {{ dataset.rows_count }} rows &middot;
+            {{ dataset.columns_count }} columns &middot;
+            <span class="tag">{{ dataset.get_problem_type_display }}</span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Configuration Form -->
+    <div class="card-custom">
+      <div class="card-body p-4">
+        <h4 class="fw-bold mb-1">
+          <i class="bi bi-sliders me-2"></i>Configure Training
+        </h4>
+        <p class="text-muted mb-4">Choose your target column, algorithm, and training parameters.</p>
+
+        <form method="post" x-data="{ tune: false, showAdvanced: false }">
+          {% csrf_token %}
+
+          <!-- Target Column -->
+          <div class="mb-4">
+            <label for="id_target_column" class="form-label">
+              <i class="bi bi-bullseye me-1 text-primary"></i>{{ form.target_column.label }}
+            </label>
+            {{ form.target_column }}
+            <div class="form-text">{{ form.target_column.help_text }}</div>
+            {% if form.target_column.errors %}
+              <div class="text-danger small mt-1">{{ form.target_column.errors.0 }}</div>
+            {% endif %}
+          </div>
+
+          <!-- Algorithm -->
+          <div class="mb-4">
+            <label for="id_algorithm" class="form-label">
+              <i class="bi bi-cpu me-1 text-primary"></i>{{ form.algorithm.label }}
+            </label>
+            {{ form.algorithm }}
+            <div class="form-text">
+              <i class="bi bi-stars text-warning me-1"></i><strong>Auto (Best Model)</strong> will benchmark multiple algorithms and automatically select the best one for your data.
+            </div>
+            {% if form.algorithm.errors %}
+              <div class="text-danger small mt-1">{{ form.algorithm.errors.0 }}</div>
+            {% endif %}
+          </div>
+
+          <!-- Test Size -->
+          <div class="mb-4">
+            <label for="id_test_size" class="form-label">
+              <i class="bi bi-pie-chart me-1 text-primary"></i>{{ form.test_size.label }}
+            </label>
+            {{ form.test_size }}
+            <div class="form-text">{{ form.test_size.help_text }}</div>
+            {% if form.test_size.errors %}
+              <div class="text-danger small mt-1">{{ form.test_size.errors.0 }}</div>
+            {% endif %}
+          </div>
+
+          <!-- Hyperparameter Tuning -->
+          <div class="mb-3 form-check form-switch">
+            {{ form.tune }}
+            <label class="form-check-label fw-semibold" for="id_tune" @click="tune = !tune">
+              <i class="bi bi-gear me-1"></i>{{ form.tune.label }}
+            </label>
+            <div class="form-text">{{ form.tune.help_text }}</div>
+          </div>
+
+          <!-- Advanced Options Toggle -->
+          <div class="mb-4">
+            <button type="button" @click="showAdvanced = !showAdvanced" class="btn btn-sm btn-outline-secondary">
+              <i class="bi" :class="showAdvanced ? 'bi-chevron-up' : 'bi-chevron-down'"></i>
+              <span x-text="showAdvanced ? 'Hide Advanced Options' : 'Show Advanced Options'"></span>
+            </button>
+          </div>
+
+          <!-- Advanced Options -->
+          <div x-show="showAdvanced" x-transition class="mb-4 p-3 rounded-3" style="background: #f8fafc; border: 1px solid var(--border-color);">
+            <div class="mb-3">
+              <label for="id_select_k" class="form-label">
+                <i class="bi bi-filter me-1 text-primary"></i>{{ form.select_k.label }}
+              </label>
+              {{ form.select_k }}
+              <div class="form-text">{{ form.select_k.help_text }}</div>
+            </div>
+          </div>
+
+          <!-- Submit -->
+          <button type="submit" class="btn btn-primary-custom btn-lg w-100">
+            <i class="bi bi-rocket-takeoff me-2"></i>Start Training
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

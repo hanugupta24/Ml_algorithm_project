@@ -1,0 +1,22 @@
+{% load ml_extras %}
+
+<div class="text-center mb-3">
+  <span class="badge badge-custom bg-{{ training.status_color }} mb-2">
+    <i class="bi {{ training.status_icon }} me-1"></i>{{ training.get_status_display }}
+  </span>
+</div>
+
+<div class="progress-custom mb-2">
+  <div class="progress-bar"
+       role="progressbar"
+       style="width: {{ training.get_progress }}%;"
+       aria-valuenow="{{ training.get_progress }}"
+       aria-valuemin="0"
+       aria-valuemax="100">
+  </div>
+</div>
+
+<div class="text-center">
+  <span class="fw-bold" style="font-size: 1.1rem;">{{ training.get_progress }}%</span>
+  <span class="text-muted ms-1">complete</span>
+</div>

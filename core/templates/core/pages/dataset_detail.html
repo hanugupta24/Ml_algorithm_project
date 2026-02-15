@@ -1,0 +1,315 @@
+{% extends "core/base.html" %}
+{% load ml_extras %}
+{% block title %}{{ dataset.name }} - ML Platform{% endblock %}
+
+{% block content %}
+<a href="{% url 'core:dataset_list' %}" class="back-link">
+  <i class="bi bi-arrow-left"></i> Back to Dashboard
+</a>
+
+<!-- Header -->
+<div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4">
+  <div>
+    <h2 class="fw-bold mb-1">
+      <i class="bi bi-file-earmark-spreadsheet me-2 text-muted"></i>{{ dataset.name }}
+    </h2>
+    {% if dataset.description %}
+      <p class="text-muted mb-0">{{ dataset.description }}</p>
+    {% endif %}
+  </div>
+  <div class="d-flex gap-2">
+    {% if dataset.status == "ready" %}
+      <a href="{% url 'core:training_config' dataset.id %}" class="btn btn-primary-custom">
+        <i class="bi bi-play-fill me-1"></i>Train Model
+      </a>
+    {% endif %}
+    <form method="post" action="{% url 'core:dataset_delete' dataset.id %}"
+          onsubmit="return confirm('Delete this dataset and all its trainings?');">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-outline-danger">
+        <i class="bi bi-trash me-1"></i>Delete
+      </button>
+    </form>
+  </div>
+</div>
+
+<!-- Status polling (while analyzing) -->
+{% if dataset.status == "analyzing" or dataset.status == "pending" %}
+<div id="status-area"
+     hx-get="{% url 'core:dataset_status' dataset.id %}"
+     hx-trigger="every 2s"
+     hx-swap="innerHTML">
+  {% include "core/partials/dataset_status.html" %}
+</div>
+{% endif %}
+
+<!-- Dataset Info Grid -->
+<div class="info-grid mb-4">
+  <div class="info-item">
+    <div class="info-label">Status</div>
+    <div class="info-value">
+      <span class="badge badge-custom bg-{{ dataset.status_color }}">
+        <i class="bi {{ dataset.status_icon }} me-1"></i>{{ dataset.get_status_display }}
+      </span>
+    </div>
+  </div>
+  <div class="info-item">
+    <div class="info-label">Rows</div>
+    <div class="info-value">{{ dataset.rows_count|default:"-" }}</div>
+  </div>
+  <div class="info-item">
+    <div class="info-label">Columns</div>
+    <div class="info-value">{{ dataset.columns_count|default:"-" }}</div>
+  </div>
+  <div class="info-item">
+    <div class="info-label">Problem Type</div>
+    <div class="info-value">
+      {% if dataset.problem_type != "other" %}
+        <span class="tag">{{ dataset.get_problem_type_display }}</span>
+      {% else %}
+        -
+      {% endif %}
+    </div>
+  </div>
+  <div class="info-item">
+    <div class="info-label">Target Column</div>
+    <div class="info-value">{{ dataset.target_column|default:"-" }}</div>
+  </div>
+  <div class="info-item">
+    <div class="info-label">File Size</div>
+    <div class="info-value">{{ dataset.file_size_display }}</div>
+  </div>
+  <div class="info-item">
+    <div class="info-label">Uploaded</div>
+    <div class="info-value">{{ dataset.uploaded_at|date:"M d, Y H:i" }}</div>
+  </div>
+</div>
+
+{% if dataset.status == "failed" %}
+<div class="alert alert-danger">
+  <i class="bi bi-exclamation-triangle me-2"></i>
+  <strong>Analysis failed:</strong> {{ dataset.error_message }}
+</div>
+{% endif %}
+
+{% if dataset.status == "ready" %}
+
+<!-- Column Information -->
+{% if dataset.column_info %}
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-columns-gap me-2"></i>Column Information</h5>
+    <div class="table-responsive">
+      <table class="table table-sm mb-0">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Column Name</th>
+            <th>Data Type</th>
+            <th>Missing Values</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for col, info in dataset.column_info.items %}
+          <tr>
+            <td class="text-muted">{{ forloop.counter }}</td>
+            <td class="fw-semibold">
+              {{ col }}
+              {% if col == dataset.target_column %}
+                <span class="badge bg-primary ms-1">Target</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if info.dtype %}
+                <code>{{ info.dtype }}</code>
+              {% elif info %}
+                <code>{{ info }}</code>
+              {% else %}
+                -
+              {% endif %}
+            </td>
+            <td>
+              {% if info.null_count %}
+                <span class="text-danger fw-semibold">{{ info.null_count }}</span>
+              {% else %}
+                <span class="text-success">0</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Data Preview -->
+{% if dataset.preview_data %}
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-table me-2"></i>Data Preview <span class="text-muted fw-normal">(first 10 rows)</span></h5>
+    <div class="preview-table-wrapper" style="max-height: 400px; overflow-y: auto;">
+      <table class="table table-sm table-striped mb-0">
+        <thead>
+          <tr>
+            <th class="text-muted">#</th>
+            {% if dataset.preview_data.0 %}
+              {% for col, val in dataset.preview_data.0.items %}
+                <th>{{ col }}</th>
+              {% endfor %}
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in dataset.preview_data %}
+          <tr>
+            <td class="text-muted">{{ forloop.counter }}</td>
+            {% for col, val in row.items %}
+              <td>{{ val|default:"-" }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Summary Statistics -->
+{% if dataset.summary_stats %}
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-graph-up me-2"></i>Summary Statistics</h5>
+    <p class="text-muted small mb-3">
+      <i class="bi bi-info-circle me-1"></i>
+      Click "Expand" to view summary statistics for all columns.
+    </p>
+    <button class="btn btn-outline-primary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#statsCollapse">
+      <i class="bi bi-chevron-down me-1"></i>Expand
+    </button>
+    <div class="collapse mt-3" id="statsCollapse">
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Mean</th>
+              <th>Std Dev</th>
+              <th>Min</th>
+              <th>Max</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for col, stats in dataset.summary_stats.items %}
+            <tr>
+              <td class="fw-semibold">{{ col }}</td>
+              <td>{{ stats.mean|format_metric }}</td>
+              <td>{{ stats.std|format_metric }}</td>
+              <td>{{ stats.min|format_metric }}</td>
+              <td>{{ stats.max|format_metric }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Trainings -->
+<div class="card-custom mb-4">
+  <div class="card-body">
+    <h5 class="fw-bold mb-3"><i class="bi bi-cpu me-2"></i>Model Trainings</h5>
+    {% if trainings %}
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Algorithm</th>
+              <th>Status</th>
+              <th>Metric</th>
+              <th>Duration</th>
+              <th>Created</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for training in trainings %}
+            <tr>
+              <td class="text-muted">#{{ training.id }}</td>
+              <td class="fw-semibold">{{ training.algorithm_display }}</td>
+              <td>
+                <span class="badge bg-{{ training.status_color }}">
+                  <i class="bi {{ training.status_icon }} me-1"></i>{{ training.get_status_display }}
+                </span>
+              </td>
+              <td>
+                {% if training.primary_metric %}
+                  <span class="fw-bold text-primary">{{ training.primary_metric.value }}</span>
+                  <small class="text-muted">({{ training.primary_metric.name }})</small>
+                {% else %}
+                  -
+                {% endif %}
+              </td>
+              <td class="text-muted">{{ training.duration }}</td>
+              <td class="text-muted">{{ training.created_at|date:"M d, H:i" }}</td>
+              <td>
+                {% if training.status == "completed" %}
+                  <a href="{% url 'core:training_results' training.id %}" class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-eye me-1"></i>View
+                  </a>
+                {% elif training.status == "pending" or training.status == "preprocessing" or training.status == "training" or training.status == "evaluating" %}
+                  <a href="{% url 'core:training_progress' training.id %}" class="btn btn-sm btn-outline-warning">
+                    <i class="bi bi-hourglass-split me-1"></i>Check Progress
+                  </a>
+                {% elif training.status == "failed" %}
+                  <button class="btn btn-sm btn-outline-danger" 
+                          data-bs-toggle="tooltip" 
+                          title="{{ training.error_message }}">
+                    <i class="bi bi-exclamation-triangle me-1"></i>Failed
+                  </button>
+                {% endif %}
+                <form method="post" action="{% url 'core:training_delete' training.id %}" style="display:inline;" 
+                      onsubmit="return confirm('Delete this training?');">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-danger">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="text-center py-4">
+        <i class="bi bi-inbox display-4 text-muted d-block mb-3"></i>
+        <p class="text-muted">No trainings yet. Start training to see results here.</p>
+        <a href="{% url 'core:training_config' dataset.id %}" class="btn btn-primary-custom">
+          <i class="bi bi-play-fill me-1"></i>Train First Model
+        </a>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+{% endif %} <!-- end if ready -->
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  // Initialize Bootstrap tooltips
+  var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+  tooltipTriggerList.map(function (tooltipTriggerEl) {
+    return new bootstrap.Tooltip(tooltipTriggerEl);
+  });
+});
+</script>
+{% endblock %}
